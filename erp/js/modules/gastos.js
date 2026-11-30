@@ -3,6 +3,7 @@
 // ============================================================
 (function () {
   async function render(cont) {
+    if (!JZAC.auth.esDuenoActual()) { cont.innerHTML = '<div class="card"><div class="seccion-titulo" style="margin-top:0">Solo el dueño</div><div class="texto-suave">Esta sección es solo para el dueño del negocio.</div></div>'; return; }
     const gastos = (await JZAC.db.listar('gastos')).sort((a, b) => b.fecha - a.fecha);
     const hoy = JZAC.ui.hoyRango();
     const inMes = new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime();

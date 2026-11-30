@@ -48,7 +48,6 @@
 
     const notasEfectivo = notas.filter((n) => /efectivo/i.test(n.metodo || 'Efectivo')).reduce((a, n) => a + Number(n.total || 0), 0);
     const notasTotal = notas.reduce((a, n) => a + Number(n.total || 0), 0);
-    efectivoVentas -= notasEfectivo;
     notas.forEach((n) => {
       const m = n.metodo || 'Efectivo';
       porMetodo[m] = porMetodo[m] || { mov: 0, total: 0 };
@@ -83,7 +82,7 @@
       notasTotal: r2(notasTotal),
       notasEfectivo: r2(notasEfectivo),
       // lo que la caja deberia tener antes de contar (sin fondo inicial)
-      entradas: r2(efectivoVentas + cobrosEfectivo),
+      entradas: r2(efectivoVentas - notasEfectivo + cobrosEfectivo),
       salidas: r2(gastoTotal)
     };
   }

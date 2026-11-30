@@ -9,12 +9,18 @@
     const notas = (await JZAC.db.listar('notas_credito')).filter((n) => n.fecha >= desde && n.fecha <= hasta);
     const idsNota = new Set(notas.map((n) => n.id));
     const detn = (await JZAC.db.listar('detalle_nota')).filter((d) => idsNota.has(d.notaId));
+    const fiados = (await JZAC.db.listar('fiados')).filter((f) => f.fecha >= desde && f.fecha <= hasta);
+    const fiadoItems = [];
+    fiados.forEach((f) => (f.items || []).forEach((it) => fiadoItems.push({ ...it, cliente: f.cliente || 'Sin cliente' })));
     const notasTotal = notas.reduce((a, n) => a + Number(n.total || 0), 0);
     const costoNotas = detn.reduce((a, d) => a + Number(d.costo || 0) * Number(d.cantidad || 0), 0);
-    const ingresos = ventas.reduce((a, v) => a + Number(v.total || 0), 0) - notasTotal;
-    const costo = detv.reduce((a, d) => a + Number(d.costo || 0) * Number(d.cantidad || 0), 0) - costoNotas;
+    const fiadoTotal = fiados.reduce((a, f) => a + Number(f.montoTotal || 0), 0);
+    const fiadoCosto = fiadoItems.reduce((a, it) => a + Number(it.costo || 0) * Number(it.cantidad || 0), 0);
+    const ingresos = ventas.reduce((a, v) => a + Number(v.total || 0), 0) - notasTotal + fiadoTotal;
+    const costo = detv.reduce((a, d) => a + Number(d.costo || 0) * Number(d.cantidad || 0), 0) - costoNotas + fiadoCosto;
     const gastoTotal = gastos.reduce((a, g) => a + Number(g.monto || 0), 0);
     const ganancia = ingresos - costo - gastoTotal;
+    const unidadesFiado = fiadoItems.reduce((a, it) => a + Number(it.cantidad || 0), 0);
 
     const porProducto = {};
     detv.forEach((d) => {
@@ -28,6 +34,12 @@
       porProducto[d.producto].cantidad -= Number(d.cantidad);
       porProducto[d.producto].venta -= Number(d.total != null ? d.total : Number(d.precio) * Number(d.cantidad));
       porProducto[d.producto].costo -= Number(d.costo || 0) * Number(d.cantidad);
+    });
+    fiadoItems.forEach((it) => {
+      porProducto[it.producto] = porProducto[it.producto] || { cantidad: 0, venta: 0, costo: 0 };
+      porProducto[it.producto].cantidad += Number(it.cantidad);
+      porProducto[it.producto].venta += Number(it.subtotal != null ? it.subtotal : Number(it.precio) * Number(it.cantidad));
+      porProducto[it.producto].costo += Number(it.costo || 0) * Number(it.cantidad);
     });
     const top = Object.entries(porProducto).map(([n, v]) => ({ producto: n, ...v }))
       .sort((a, b) => b.cantidad - a.cantidad).slice(0, 5);
@@ -44,16 +56,25 @@
       porCliente[c] = porCliente[c] || { ventas: 0, total: 0 };
       porCliente[c].total -= Number(n.total || 0);
     });
+    fiados.forEach((f) => {
+      const c = f.cliente || 'Sin cliente';
+      porCliente[c] = porCliente[c] || { ventas: 0, total: 0 };
+      porCliente[c].ventas++;
+      porCliente[c].total += Number(f.montoTotal || 0);
+    });
     const clientes = Object.entries(porCliente).map(([n, v]) => ({ cliente: n, ...v }))
       .sort((a, b) => b.total - a.total);
 
+    const nVentas = ventas.length + fiados.length;
+    const unidades = detv.reduce((a, d) => a + Number(d.cantidad || 0), 0) - detn.reduce((a, d) => a + Number(d.cantidad || 0), 0) + unidadesFiado;
     return {
-      ventas, detv, gastos, notas, detn, ingresos, costo, gastoTotal, notasTotal, ganancia, top, clientes,
-      nVentas: ventas.length, ticketProm: ventas.length ? ingresos / ventas.length : 0
+      ventas, detv, gastos, notas, detn, fiados, ingresos, costo, gastoTotal, notasTotal, ganancia, top, clientes,
+      nVentas, ticketProm: nVentas ? ingresos / nVentas : 0, unidades
     };
   }
 
   async function render(cont) {
+    if (!JZAC.auth.esDuenoActual()) { cont.innerHTML = '<div class="card"><div class="seccion-titulo" style="margin-top:0">Solo el dueño</div><div class="texto-suave">Esta sección es solo para el dueño del negocio.</div></div>'; return; }
     const fin = new Date(); fin.setHours(23, 59, 59, 999);
     const ini = new Date(fin.getFullYear(), fin.getMonth(), 1);
 
@@ -98,7 +119,7 @@
       <div class="grid grid-3 mt16">
         <div class="card"><div class="stat-titulo">Ventas realizadas</div><div class="stat-valor" style="font-size:20px">${r.nVentas}</div></div>
         <div class="card"><div class="stat-titulo">Ticket promedio</div><div class="stat-valor" style="font-size:20px">${JZAC.ui.dinero(r.ticketProm)}</div></div>
-        <div class="card"><div class="stat-titulo">Unidades vendidas</div><div class="stat-valor" style="font-size:20px">${JZAC.ui.n(r.detv.reduce((a, d) => a + Number(d.cantidad || 0), 0) - r.detn.reduce((a, d) => a + Number(d.cantidad || 0), 0))}</div></div>
+        <div class="card"><div class="stat-titulo">Unidades vendidas</div><div class="stat-valor" style="font-size:20px">${JZAC.ui.n(r.unidades)}</div></div>
       </div>
 
       <div class="grid grid-2 mt16">

@@ -1,4 +1,4 @@
-const CACHE = 'jzac-erp-v1.22.7';
+const CACHE = 'jzac-erp-v1.22.8';
 const BASE = './';
 const ASSETS = [
   './',

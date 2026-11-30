@@ -102,6 +102,11 @@
     if (notas.some((n) => n.ventaId === venta.id || n.boletaRef === venta.boleta)) {
       throw new Error('venta-con-devoluciones');
     }
+    const comprobantesVenta = await JZAC.db.listar('comprobantes_sunat');
+    const comp = comprobantesVenta.find((c) => c.ventaId === venta.id);
+    if (comp && comp.estado !== 'simulado' && comp.estado !== 'anulada') {
+      throw new Error('venta-sunat-emitida');
+    }
     await DB.ready;
     return new Promise((resolve, reject) => {
       const t = DB.transaccion(['ventas', 'detalle_venta', 'productos', 'comprobantes_sunat'], 'readwrite');
@@ -259,6 +264,7 @@
 
   // Recompone el stock y crea la nota NC-XXXXXXXX de la devolucion.
   async function registrarDevolucion(u, v, det, motivo, metodo) {
+    if (!JZAC.auth.esDuenoActual()) throw new Error('solo-dueno');
     await DB.ready;
     return new Promise((resolve, reject) => {
       const t = DB.transaccion(['usuarios', 'notas_credito', 'detalle_nota', 'productos'], 'readwrite');
@@ -342,6 +348,7 @@
   }
 
   async function modalDevolucion(u, v, det) {
+    if (!JZAC.auth.esDuenoActual()) { JZAC.ui.toast('Solo el dueño puede registrar devoluciones.', 'mal'); return; }
     const quedo = (await quedanPorDevolver(v, det)).filter((q) => q.max > 0);
     if (quedo.length === 0) { JZAC.ui.toast('Esta boleta ya fue devuelta por completo.', 'mal'); return; }
     const motivos = ['Cliente no satisfecho', 'Producto dañado', 'Error en la venta', 'Otro motivo'];
@@ -422,7 +429,10 @@
            <button class="btn btn-dorado" id="dev-imp">Imprimir nota</button>`);
         m2.raiz.querySelector('#dev-imp').addEventListener('click', () => imprimirNota(u, n, devolucion));
         m2.raiz.querySelector('#dev-cont').addEventListener('click', m2.cerrar);
-      } catch (e) { JZAC.ui.toast('Error al registrar la devolución.', 'mal'); console.error(e); }
+      } catch (e) {
+        if (e.message === 'solo-dueno') JZAC.ui.toast('Solo el dueño puede registrar devoluciones.', 'mal');
+        else { JZAC.ui.toast('Error al registrar la devolución.', 'mal'); console.error(e); }
+      }
     });
     m.raiz.querySelector('[data-cerrar]').addEventListener('click', m.cerrar);
   }
@@ -588,6 +598,7 @@
             pintaTabla();
           } catch (e) {
             if (e.message === 'venta-con-devoluciones') JZAC.ui.toast('No se puede anular: la venta tiene devoluciones registradas.', 'mal');
+            else if (e.message === 'venta-sunat-emitida') JZAC.ui.toast('No se puede anular: el comprobante fue emitido a SUNAT. Registra una devolución.', 'mal');
             else { JZAC.ui.toast('No se pudo anular la venta.', 'mal'); console.error(e); }
           }
         }
@@ -652,6 +663,7 @@
   }
 
   function detalleModal(u, v, det) {
+    const puedeDevolver = JZAC.auth.esDuenoActual();
     const filas = det.map((d) => `
       <tr><td>${JZAC.ui.esc(d.producto)}</td><td class="center">${JZAC.ui.n(d.cantidad)}${d.esPeso ? ' kg' : ''}</td><td class="monto">${JZAC.ui.dinero(d.precio)}</td><td class="monto">${JZAC.ui.dinero(d.total)}</td></tr>`).join('');
     const m = JZAC.ui.modal(`
@@ -680,10 +692,11 @@
       `<button class="btn" data-cerrar>Cerrar</button>
        <button class="btn btn-whatsapp" id="wha-boleta">Enviar por WhatsApp</button>
        <button class="btn btn-dorado" id="imprimir-boleta">Imprimir boleta</button>
-       <button class="btn btn-primario" id="devolver">Devolución / nota de crédito</button>`,
+       ${puedeDevolver ? '<button class="btn btn-primario" id="devolver">Devolución / nota de crédito</button>' : ''}`,
       true);
     m.raiz.querySelector('#imprimir-boleta').addEventListener('click', () => imprimirBoleta(u, v, det));
-    m.raiz.querySelector('#devolver').addEventListener('click', () => modalDevolucion(u, v, det));
+    const btnDev = m.raiz.querySelector('#devolver');
+    if (btnDev) btnDev.addEventListener('click', () => modalDevolucion(u, v, det));
     m.raiz.querySelector('#wha-boleta').addEventListener('click', () => {
       const lineas = det.map((d) => `${d.cantidad} × ${d.producto}: ${JZAC.ui.dinero(d.total)}`).join('\n');
       JZAC.negocio.wha(`BOLETA ${v.boleta}\nFecha: ${JZAC.ui.fh(v.fecha)}\nCliente: ${v.cliente || '—'}\n\n${lineas}\n\nTOTAL: ${JZAC.ui.dinero(v.total)}\nGracias por su compra.`);
@@ -920,14 +933,14 @@
     function agregarItem(p, cant, precio) {
       const nuevo = Number(cant);
       pendienteCobro = null;
-      const existente = items.find((it) => it.productoId === p.id);
-      const total = Number(existente ? existente.cantidad : 0) + nuevo;
-      if (total > Number(p.stock || 0) + 0.0001) {
+      const enCarrito = items.filter((it) => it.productoId === p.id).reduce((a, it) => a + Number(it.cantidad), 0);
+      if (enCarrito + nuevo > Number(p.stock || 0) + 0.0001) {
         JZAC.ui.toast(`${p.nombre}: solo quedan ${JZAC.ui.n(p.stock)} en stock.`, 'mal');
         return false;
       }
       ultimaAgregacion = Date.now();
-      if (existente) { existente.cantidad = Math.round(total * 1000) / 1000; }
+      const existente = items.find((it) => it.productoId === p.id && Number(it.precio) === Number(precio));
+      if (existente) { existente.cantidad = Math.round((Number(existente.cantidad) + nuevo) * 1000) / 1000; }
       else { items.push({ productoId: p.id, nombre: p.nombre, cantidad: nuevo, precio, costo: Number(p.precioCompra || 0), esPeso: !!p.ventaPeso }); }
       pintaItems();
       destellaCarrito();

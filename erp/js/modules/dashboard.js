@@ -3,6 +3,7 @@
 // ============================================================
 (function () {
   async function render(cont) {
+    if (!JZAC.auth.esDuenoActual()) { cont.innerHTML = '<div class="card"><div class="seccion-titulo" style="margin-top:0">Solo el dueño</div><div class="texto-suave">Esta sección es solo para el dueño del negocio.</div></div>'; return; }
     const u = await JZAC.auth.usuarioActual();
     const hoy = JZAC.ui.hoyRango();
     const ventas = await JZAC.db.listar('ventas');
@@ -22,9 +23,14 @@
       .reduce((a, n) => a + Number(n.total || 0), 0);
     const costoNotas = detn.filter((d) => idsNotaHoy.has(d.notaId))
       .reduce((a, d) => a + Number(d.costo || 0) * Number(d.cantidad || 0), 0);
-    const ingresosHoy = ventasHoy.reduce((a, v) => a + Number(v.total || 0), 0) - notasTotal;
+    const fiadosHoy = fiados.filter((f) => f.fecha >= hoy.desde && f.fecha <= hoy.hasta);
+    const fiadoItemsHoy = [];
+    fiadosHoy.forEach((f) => (f.items || []).forEach((it) => fiadoItemsHoy.push(it)));
+    const fiadoTotalHoy = fiadosHoy.reduce((a, f) => a + Number(f.montoTotal || 0), 0);
+    const fiadoCostoHoy = fiadoItemsHoy.reduce((a, it) => a + Number(it.costo || 0) * Number(it.cantidad || 0), 0);
+    const ingresosHoy = ventasHoy.reduce((a, v) => a + Number(v.total || 0), 0) - notasTotal + fiadoTotalHoy;
     const costoHoy = detv.filter((d) => idsHoy.has(d.ventaId))
-      .reduce((a, d) => a + Number(d.costo || 0) * Number(d.cantidad || 0), 0) - costoNotas;
+      .reduce((a, d) => a + Number(d.costo || 0) * Number(d.cantidad || 0), 0) - costoNotas + fiadoCostoHoy;
     const gastosHoy = gastos.filter((g) => g.fecha >= hoy.desde && g.fecha <= hoy.hasta)
       .reduce((a, g) => a + Number(g.monto || 0), 0);
     const gananciaNeta = ingresosHoy - costoHoy - gastosHoy;
@@ -48,16 +54,20 @@
     const saludo = new Date().getHours() < 12 ? 'Buenos días' : new Date().getHours() < 19 ? 'Buenas tardes' : 'Buenas noches';
     const fec = new Date().toLocaleDateString('es-PE', { weekday: 'long', day: 'numeric', month: 'long' });
 
-    const ticketProm = ventasHoy.length ? ingresosHoy / ventasHoy.length : 0;
+    const nVentasHoy = ventasHoy.length + fiadosHoy.length;
+    const ticketProm = nVentasHoy ? ingresosHoy / nVentasHoy : 0;
     const efectivoHoy = ventasHoy.reduce((a, v) => a + (v.pagoEfectivo != null ? Number(v.pagoEfectivo) : (/efectivo/i.test(v.metodoPago || '') ? Number(v.total || 0) : 0)), 0) - notasEfectivo;
     const itemsVendidosHoy = detv.filter((d) => idsHoy.has(d.ventaId)).reduce((a, d) => a + Number(d.cantidad || 0), 0)
-      - detn.filter((d) => idsNotaHoy.has(d.notaId)).reduce((a, d) => a + Number(d.cantidad || 0), 0);
+      - detn.filter((d) => idsNotaHoy.has(d.notaId)).reduce((a, d) => a + Number(d.cantidad || 0), 0)
+      + fiadoItemsHoy.reduce((a, it) => a + Number(it.cantidad || 0), 0);
     const porMetodo = {};
     ventasHoy.forEach((v) => { const k = v.metodoPago || 'Efectivo'; porMetodo[k] = (porMetodo[k] || 0) + Number(v.total || 0); });
     notasHoy.forEach((n) => { const k = n.metodo || 'Efectivo'; porMetodo[k] = (porMetodo[k] || 0) - Number(n.total || 0); });
+    fiadosHoy.forEach((f) => { porMetodo.Fiado = (porMetodo.Fiado || 0) + Number(f.montoTotal || 0); });
     const topProd = {};
     detv.filter((d) => idsHoy.has(d.ventaId)).forEach((d) => { topProd[d.producto] = (topProd[d.producto] || 0) + Number(d.total || 0); });
     detn.filter((d) => idsNotaHoy.has(d.notaId)).forEach((d) => { topProd[d.producto] = (topProd[d.producto] || 0) - Number(d.total || 0); });
+    fiadoItemsHoy.forEach((it) => { topProd[it.producto] = (topProd[it.producto] || 0) + Number(it.subtotal != null ? it.subtotal : Number(it.precio) * Number(it.cantidad)); });
     const topArr = Object.entries(topProd).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
     cont.innerHTML = `
@@ -84,7 +94,7 @@
 
       <div class="grid grid-4 mt16">
         <div class="card stat azul"><div class="stat-titulo">Ticket promedio</div><div class="stat-valor">${JZAC.ui.dinero(ticketProm)}</div><div class="stat-icono">T</div></div>
-        <div class="card stat verde"><div class="stat-titulo">Ventas (n.º)</div><div class="stat-valor">${ventasHoy.length}</div><div class="stat-icono">N</div></div>
+        <div class="card stat verde"><div class="stat-titulo">Ventas (n.º)</div><div class="stat-valor">${nVentasHoy}</div><div class="stat-icono">N</div></div>
         <div class="card stat dorado"><div class="stat-titulo">Efectivo cobrado</div><div class="stat-valor">${JZAC.ui.dinero(efectivoHoy)}</div><div class="stat-icono">E</div></div>
         <div class="card stat gris"><div class="stat-titulo">Items vendidos</div><div class="stat-valor">${itemsVendidosHoy}</div><div class="stat-icono">I</div></div>
       </div>
@@ -144,7 +154,7 @@
           </div>
           <div class="seccion-titulo mt16">Resumen general</div>
           <div class="resumen-general">
-            <div class="resumen-fila"><span>Ventas realizadas hoy</span><b>${ventasHoy.length}</b></div>
+            <div class="resumen-fila"><span>Ventas realizadas hoy</span><b>${nVentasHoy}</b></div>
             <div class="resumen-fila"><span>Valor del inventario</span><b>${JZAC.ui.dinero(valorInventario)}</b></div>
             <div class="resumen-fila"><span>Productos registrados</span><b>${productos.length}</b></div>
           </div>

@@ -277,22 +277,30 @@
       const bruto = Number(document.getElementById('mm-cant').value || 0);
       const cant = p.ventaPeso ? Math.max(0.01, bruto) : Math.max(1, bruto || 1);
       const motivo = document.getElementById('mm-motivo').value.trim();
+      const stockActual = Number(p.stock || 0);
+      if (cant > stockActual + 0.0001) { JZAC.ui.toast(`${p.nombre}: solo hay ${JZAC.ui.n(stockActual)} en stock.`, 'mal'); return; }
       await JZAC.db.ready;
       // Merma + stock en la misma transaccion: o se registran las dos o ninguna.
+      let exceso = false;
       const t = DB.transaccion(['mermas', 'productos'], 'readwrite');
-      t.objectStore('mermas').add({ producto: p.nombre, cantidad: cant, motivo, fecha: Date.now() });
       const g = t.objectStore('productos').get(p.id);
       g.onsuccess = () => {
         const prod = g.result;
-        if (!prod) return;
-        prod.stock = Math.max(0, Number(prod.stock || 0) - cant);
+        if (!prod || cant > Number(prod.stock || 0) + 0.0001) { exceso = true; try { t.abort(); } catch (e) {} return; }
+        prod.stock = Math.round((Number(prod.stock || 0) - cant) * 1000) / 1000;
         t.objectStore('productos').put(prod);
+        t.objectStore('mermas').add({ producto: p.nombre, cantidad: cant, motivo, fecha: Date.now() });
       };
-      await new Promise((resolve, reject) => {
-        t.oncomplete = resolve;
-        t.onerror = () => reject(t.error);
-        t.onabort = () => reject(t.error || new Error('Merma cancelada'));
-      }).catch(() => { throw new Error('No se pudo registrar la merma.'); });
+      try {
+        await new Promise((resolve, reject) => {
+          t.oncomplete = resolve;
+          t.onerror = () => reject(t.error);
+          t.onabort = () => reject(t.error || new Error('Merma cancelada'));
+        });
+      } catch (e) {
+        JZAC.ui.toast(exceso ? 'El stock cambió. Revisa y vuelve a intentar.' : 'No se pudo registrar la merma.', 'mal');
+        return;
+      }
       JZAC.ui.toast('Merma registrada y stock actualizado.', 'bien');
       m.cerrar();
       refrescar();
