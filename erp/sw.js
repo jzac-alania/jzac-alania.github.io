@@ -1,4 +1,4 @@
-const CACHE = 'jzac-erp-v1.22.8';
+const CACHE = 'jzac-erp-v1.23.0';
 const BASE = './';
 const ASSETS = [
   './',
@@ -29,6 +29,7 @@ const ASSETS = [
   './js/modules/gastos.js',
   './js/modules/caja.js',
   './js/modules/backup.js',
+  './js/diagnostico.js',
   './js/modules/reportes.js',
   './js/modules/config.js',
   './js/telemetry.js',

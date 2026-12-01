@@ -27,6 +27,16 @@
     const copia = info.snapshot
       ? (Date.now() - info.snapshot < 45 * 60 * 1000 ? 'hace unos minutos' : `hace ${Math.max(1, Math.round((Date.now() - info.snapshot) / 3600000))} h (${JZAC.ui.fh(info.snapshot)})`)
       : 'aún no se ha guardado';
+    const auto = await JZAC.backup.estadoAuto();
+    const autoUlt = auto.ultimo
+      ? (Date.now() - auto.ultimo < 3600000 ? 'hace unos minutos' : `hace ${Math.max(1, Math.round((Date.now() - auto.ultimo) / 3600000))} h`)
+      : 'aún no';
+    const autoPerm = auto.permiso === 'granted' ? 'activo' : auto.permiso === 'denied' ? 'denegado' : 'pendiente';
+    const autoTexto = !auto.soporta
+      ? 'Este navegador no permite elegir una carpeta. Usa Chrome o Edge.'
+      : !auto.tieneCarpeta
+        ? 'Aún no eliges una carpeta de respaldo.'
+        : `Carpeta: <b>${JZAC.ui.esc(auto.nombre)}</b><br>Permiso: <b>${autoPerm}</b><br>Último respaldo automático: <b>${autoUlt}</b>${auto.estado && auto.estado.error ? `<br><span style="color:var(--rojo)">Estado: ${JZAC.ui.esc(auto.estado.error === 'permiso' ? 'permiso pendiente, toca Reactivar' : auto.estado.error)}</span>` : ''}`;
 
     let almacen = 'no disponible';
     try {
@@ -133,6 +143,15 @@
               ${info.snapshot ? '<button class="btn" id="cf-copia">Restaurar copia automática</button>' : ''}
               <input type="file" id="cf-file" accept=".json" style="display:none">
             </div>
+            <div class="seccion-titulo" style="margin-top:16px">Respaldo automático a carpeta</div>
+            <div class="texto-suave" style="font-size:13px;margin-bottom:8px">Elige una carpeta (idealmente sincronizada con Google Drive o OneDrive). El sistema guarda una copia cada 15 minutos y al abrir la app, y conserva las últimas 30.</div>
+            <div class="estado-respaldo" id="cf-auto-estado">${autoTexto}</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn" id="cf-auto-elegir">${auto.tieneCarpeta ? 'Cambiar carpeta' : 'Elegir carpeta'}</button>
+              ${auto.tieneCarpeta && auto.permiso !== 'granted' ? '<button class="btn btn-primario" id="cf-auto-permiso">Reactivar permiso</button>' : ''}
+              ${auto.tieneCarpeta ? '<button class="btn" id="cf-auto-ahora">Respaldar ahora</button>' : ''}
+            </div>
+            ${auto.tieneCarpeta ? `<label class="campo-check" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="cf-auto-on" style="width:18px;height:18px" ${auto.activo ? 'checked' : ''}><span>Mantener el respaldo automático activo</span></label>` : ''}
           </div>
 
           <div class="card mt16">
@@ -223,12 +242,21 @@
           <div class="card mt16">
             <div class="seccion-titulo" style="margin-top:0">Acerca de</div>
             <div style="font-size:14px;line-height:1.7;color:var(--texto-suave)">
-              <b style="color:var(--texto)">JZAC ERP</b> · versión web 1.22.8<br>
+              <b style="color:var(--texto)">JZAC ERP</b> · versión web 1.23.0<br>
               Ventas, inventario, fiados y reportes para tu negocio.<br>
               JZAC · Software que trabaja por tu negocio.
             </div>
             <div class="mt16" style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn btn-whatsapp" id="cf-contacto">Contactar al vendedor</button>
+            </div>
+          </div>
+
+          <div class="card mt16">
+            <div class="seccion-titulo" style="margin-top:0">Soporte técnico</div>
+            <div class="texto-suave" style="font-size:13px;margin-bottom:10px">Si algo falla, genera un diagnóstico y envíalo a tu vendedor. No incluye nombres ni documentos de tus clientes, solo conteos y errores técnicos.</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn" id="cf-diag-descargar">Descargar diagnóstico</button>
+              <button class="btn" id="cf-diag-copiar">Copiar resumen</button>
             </div>
           </div>
         </div>
@@ -347,6 +375,41 @@
       }
     });
     JZAC.backup.enlazar(cont);
+
+    const bAutoElegir = document.getElementById('cf-auto-elegir');
+    if (bAutoElegir) bAutoElegir.addEventListener('click', async () => {
+      try {
+        const n = await JZAC.backup.elegirCarpeta();
+        JZAC.ui.toast(`Respaldo automático en "${n}".`, 'bien');
+        render(cont);
+      } catch (e) {
+        if (!e || e.name !== 'AbortError') JZAC.ui.toast((e && e.message) || 'No se pudo elegir la carpeta.', 'mal');
+      }
+    });
+    const bAutoPerm = document.getElementById('cf-auto-permiso');
+    if (bAutoPerm) bAutoPerm.addEventListener('click', async () => {
+      try {
+        await JZAC.backup.reactivarPermiso();
+        JZAC.ui.toast('Permiso reactivado y respaldo guardado.', 'bien');
+        render(cont);
+      } catch (e) { JZAC.ui.toast((e && e.message) || 'No se pudo reactivar el permiso.', 'mal'); }
+    });
+    const bAutoAhora = document.getElementById('cf-auto-ahora');
+    if (bAutoAhora) bAutoAhora.addEventListener('click', async () => {
+      const ok = await JZAC.backup.escribirRespaldoAuto(true);
+      JZAC.ui.toast(ok ? 'Respaldo guardado en la carpeta.' : 'No se pudo guardar en la carpeta.', ok ? 'bien' : 'mal');
+      if (ok) render(cont);
+    });
+    const chkAuto = document.getElementById('cf-auto-on');
+    if (chkAuto) chkAuto.addEventListener('change', () => {
+      localStorage.setItem('jzac_auto_on', chkAuto.checked ? '1' : '0');
+      JZAC.ui.toast(chkAuto.checked ? 'Respaldo automático activado.' : 'Respaldo automático desactivado.', 'bien');
+    });
+
+    const bDiagDesc = document.getElementById('cf-diag-descargar');
+    if (bDiagDesc) bDiagDesc.addEventListener('click', () => JZAC.diag.descargar());
+    const bDiagCop = document.getElementById('cf-diag-copiar');
+    if (bDiagCop) bDiagCop.addEventListener('click', () => JZAC.diag.copiar());
 
     document.getElementById('cf-importar').addEventListener('click', () => document.getElementById('cf-file').click());
     document.getElementById('cf-file').addEventListener('change', async (e) => {

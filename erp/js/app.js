@@ -522,6 +522,22 @@
 
   window.JZAC.mostrarVendedor = mostrarVendedor;
 
+  function avisoActualizacion() {
+    if (document.getElementById('aviso-actualizar')) return;
+    const d = document.createElement('div');
+    d.id = 'aviso-actualizar';
+    d.setAttribute('role', 'status');
+    d.style.cssText = 'position:fixed;left:16px;right:16px;bottom:16px;z-index:99999;background:#101B2E;color:#fff;border-radius:12px;padding:14px 16px;display:flex;gap:12px;align-items:center;justify-content:space-between;box-shadow:0 10px 30px rgba(0,0,0,.28)';
+    d.innerHTML = '<div style="min-width:0"><b>Nueva versión disponible</b><br><small style="opacity:.85">Guarda tu trabajo y recarga para aplicar la actualización.</small></div>';
+    const b = document.createElement('button');
+    b.className = 'btn btn-primario btn-sm';
+    b.style.flex = '0 0 auto';
+    b.textContent = 'Recargar';
+    b.addEventListener('click', () => location.reload());
+    d.appendChild(b);
+    document.body.appendChild(d);
+  }
+
   function errorFatal(msg) {
     const splash = document.getElementById('splash');
     if (splash) splash.classList.add('hidden');
@@ -545,7 +561,15 @@
     if (window.JZAC && JZAC.tema) { JZAC.tema.aplicar(); }
     if (JZAC.backup && JZAC.backup.persistir) { JZAC.backup.persistir(); }
     if ('serviceWorker' in navigator) {
-      try { navigator.serviceWorker.register('./sw.js'); } catch (e) { /* sin SW */ }
+      const teniaControl = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (teniaControl) avisoActualizacion(); });
+      try {
+        navigator.serviceWorker.register('./sw.js').then((reg) => {
+          const revisar = () => { try { reg.update(); } catch (e) {} };
+          setInterval(revisar, 30 * 60 * 1000);
+          window.addEventListener('online', revisar);
+        }).catch(() => {});
+      } catch (e) { /* sin SW */ }
     }
     const u = await JZAC.auth.usuarioActual();
     if (!u) { vistaAuth(); return; }
