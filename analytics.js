@@ -1,5 +1,5 @@
 (function () {
-  var GA_ID = "";
+  var GA_ID = "G-S2EW2N9M15";
   var KEY = "jzac_consent";
 
   function leer() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
